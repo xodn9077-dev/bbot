@@ -1,21 +1,24 @@
-# binance_final_master.py  ← 이 이름으로 저장하고 바로 실행
+# main.py - Render.com 무료 플랜 24시간 돌리는 최종 버전
 import ccxt
 import pandas as pd
 import numpy as np
 import time
 from datetime import datetime
+import threading
+import http.server
+import socketserver
+import os  # Render 포트 읽기용
 
 # ============================= 설정 =============================
-SYMBOL = 'DOGE/USDT'               # 원하는 코인 (BTC/USDT, SOL/USDT 등 다 됨)
+SYMBOL = 'DOGE/USDT'               # 원하는 코인
 TIMEFRAME = '5m'
 LEVERAGE = 10                      # 처음엔 10배 추천
 POSITION_PCT = 0.02                # 계좌의 2% 진입
 MIN_VOLUME_MULTIPLIER = 2.3        # 거래량 2.3배 이상 폭발 시 진입
 
-# ←←←←←← 여기에 너의 바이낸스 키 넣기 ←←←←←←
-api_key = 'XOvwYVjAGjsnTdaJm7WdR5I8nKgBL4UON9UK3e5pTTJB9hVw5Mbor2c9rXmXfaBv'
-secret_key = 'uc50np4CT7fBe744Muv3PhXeLJt680kvEJ1MijziCgXrOjgijtjexuQ5V9WjSbNT'
-TESTNET = False                    # True면 데모, False면 실계좌
+# ←←←←←← Render 환경변수에서 키 가져오기 ←←←←←←
+api_key = os.getenv('API_KEY')
+secret_key = os.getenv('SECRET_KEY')
 # ←←←←←← 끝 ←←←←←←
 
 exchange = ccxt.binance({
@@ -25,17 +28,7 @@ exchange = ccxt.binance({
     'options': {'defaultType': 'future'}
 })
 
-if TESTNET:
-    # 데모/테스트넷 URL 강제 (sandbox_mode 안 쓰고 URL 오버라이드)
-    exchange.urls['api']['public'] = 'https://testnet.binancefuture.com/fapi/v1'
-    exchange.urls['api']['private'] = 'https://testnet.binancefuture.com/fapi/v1'
-    exchange.urls['api']['fapiPublic'] = 'https://testnet.binancefuture.com/fapi/v1'
-    exchange.urls['api']['fapiPrivate'] = 'https://testnet.binancefuture.com/fapi/v1'
-    exchange.urls['api']['sapiPublic'] = 'https://testnet.binancefuture.com/sapi/v1'
-    exchange.urls['api']['sapiPrivate'] = 'https://testnet.binancefuture.com/sapi/v1'
-    print("★★★ 바이낸스 데모/테스트넷 모드 ★★★")
-else:
-    print("★★★ 바이낸스 실계좌 모드 ★★★")
+print("★★★ 바이낸스 실계좌 거래량+캔들 봇 가동 ★★★")
 
 # 5분봉 데이터 가져오기
 def fetch_data():
@@ -68,8 +61,8 @@ def is_perfect_shooting(df):
     lower_wick = min(o, c) - l
     return upper_wick >= body * 2.5 and lower_wick <= body * 0.4 and c < o
 
-# 메인 루프
-if __name__ == '__main__':
+# 봇 메인 로직 (별도 함수로 분리)
+def run_bot():
     print(f"봇 가동 시작 - {SYMBOL} | 레버 {LEVERAGE}배 | 진입비율 {POSITION_PCT*100}%")
     
     while True:
@@ -77,7 +70,7 @@ if __name__ == '__main__':
             df = fetch_data()
             current_price = df['close'].iloc[-1]
             
-            # 포지션 확인 (이미 포지션 있으면 패스)
+            # 포지션 확인
             positions = exchange.fetch_positions([SYMBOL])
             current_pos = float(positions[0]['positionAmt'])
             
@@ -99,8 +92,21 @@ if __name__ == '__main__':
                     order = exchange.create_market_order(SYMBOL, side, amount)
                     print(f"      → 주문 완료 | 수량 {amount} | 예상 진입가 {current_price}")
             
-            time.sleep(15)  # 15초마다 체크
+            time.sleep(15)
             
         except Exception as e:
             print(f"에러: {e}")
             time.sleep(10)
+
+# Render 포트 열기 (무료 플랜 24시간 유지용)
+def keep_alive():
+    PORT = int(os.environ.get('PORT', 10000))
+    Handler = http.server.SimpleHTTPRequestHandler
+    with socketserver.TCPServer(("", PORT), Handler) as httpd:
+        print(f"Render 포트 {PORT} 열림 - 봇 24시간 실행 중")
+        httpd.serve_forever()
+
+# 봇과 포트 서버 동시에 돌리기
+if __name__ == '__main__':
+    threading.Thread(target=run_bot).start()
+    keep_alive()
